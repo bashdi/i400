@@ -218,7 +218,18 @@ type resultSetMeta struct {
 	hasDataFormat bool
 }
 
+// maxResultColumns is the Db2 for i limit on columns in a result set. A
+// larger count in a reply is corrupt and must not drive an allocation.
+const maxResultColumns = 8000
+
+// maxBlockCells bounds rows times columns in one fetch block. Blocks are at
+// most 16000 KB, so a legitimate block never comes near it.
+const maxBlockCells = 1 << 24
+
 func (m *resultSetMeta) ensureColumns(count int) error {
+	if count > maxResultColumns {
+		return fmt.Errorf("invalid column count %d", count)
+	}
 	if count < 0 {
 		return fmt.Errorf("invalid column count %d", count)
 	}
@@ -2138,6 +2149,9 @@ func parseSuperExtendedDataFormat(payload []byte, meta *resultSetMeta) error {
 		return err
 	}
 	numFields := int(numFields64)
+	if numFields > maxResultColumns {
+		return fmt.Errorf("invalid field count %d", numFields)
+	}
 	dateFormat, err := r.readU8()
 	if err != nil {
 		return err
@@ -2379,6 +2393,17 @@ func parseResultDataPayload(payload []byte) (*fetchBlock, error) {
 }
 
 func parseResultDataBlock(r *sliceReader, rowCount, columnCount, indicatorSize, rowSize int) (*fetchBlock, error) {
+	// Check the declared sizes against the bytes actually present before
+	// allocating or looping. Counts come from 16- and 32-bit fields, so
+	// perRow fits in an int; the row check divides instead of multiplying to
+	// avoid overflow.
+	if rowCount < 0 || columnCount < 0 || indicatorSize < 0 || rowSize < 0 ||
+		rowCount > maxBlockCells || columnCount > maxResultColumns || rowCount*columnCount > maxBlockCells {
+		return nil, fmt.Errorf("invalid result data block: %d rows of %d columns", rowCount, columnCount)
+	}
+	if perRow := columnCount*indicatorSize + rowSize; perRow > 0 && rowCount > r.remaining()/perRow {
+		return nil, fmt.Errorf("invalid result data block: %d rows of %d bytes exceed the reply", rowCount, perRow)
+	}
 	block := &fetchBlock{
 		RowCount:      rowCount,
 		ColumnCount:   columnCount,

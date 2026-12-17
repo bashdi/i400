@@ -21,10 +21,10 @@ func clearConnDeadline(conn net.Conn) {
 
 // maxPacketLength bounds the length a peer may announce for one host-server
 // packet. The largest legitimate payloads are fetch blocks (at most 16000 KB)
-// and inline LOB data (at most 15 MiB, see maxLOBThreshold), so 1 GiB leaves
-// generous headroom while preventing a corrupt or hostile length prefix from
-// forcing a multi-gigabyte allocation.
-const maxPacketLength = 1 << 30
+// and inline LOB data (at most 15 MiB, see maxLOBThreshold), so 64 MiB leaves
+// headroom while keeping a corrupt or hostile length prefix from forcing a
+// large allocation.
+const maxPacketLength = 64 << 20
 
 func readPacket(conn net.Conn) ([]byte, error) {
 	var lengthBuf [4]byte
